@@ -2,6 +2,7 @@ import numpy as np
 import streamlit as st
 import tensorflow as tf
 from PIL import Image, ImageOps
+import cv2
 
 st.set_page_config(page_title="Plant Doctor", page_icon="🌿")
 
@@ -78,10 +79,25 @@ def load_model():
         compile=False,
     )
 
-def classify(image):
+TRAINED_ON_V2 = True 
+
+def preprocess(image):
     img = ImageOps.exif_transpose(Image.open(image)).convert("RGB")
-    img = img.resize((128, 128), Image.BILINEAR)
-    x = np.array(img, dtype="float32")[None] / 255.0
+    interp = cv2.INTER_AREA if TRAINED_ON_V2 else cv2.INTER_LINEAR
+    img = cv2.resize(np.array(img), (128, 128), interpolation=interp)
+
+    if TRAINED_ON_V2:   # شيل الخلفية زي التدريب
+        mask = np.zeros((128, 128), np.uint8)
+        cv2.setRNGSeed(42)
+        cv2.grabCut(img, mask, (4, 4, 120, 120), np.zeros((1, 65)),
+                    np.zeros((1, 65)), 5, cv2.GC_INIT_WITH_RECT)
+        fg = np.isin(mask, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8)
+        if fg.mean() >= 0.10:
+            img = img * fg[..., None]
+    return img
+
+def classify(image):
+    x = preprocess(image).astype("float32")[None] / 255.0
     probs = load_model().predict(x, verbose=0)[0]
     best = int(probs.argmax())
     return CLASS_NAMES[best], float(probs[best]) * 100
